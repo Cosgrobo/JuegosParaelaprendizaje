@@ -1028,12 +1028,14 @@ PROGRESO
 */
 
 const progreso = computed(() => {
+  const totalPalabras = palabras.value.length
+
+  if (totalPalabras === 0) {
+    return 0
+  }
 
   return Math.round(
-    (
-      palabrasCompletadas.value.length /
-      palabras.value.length
-    ) * 100
+    (palabrasCompletadas.value.length / totalPalabras) * 100
   )
 })
 

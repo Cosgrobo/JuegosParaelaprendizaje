@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 
 import AppAmbient from './components/AppAmbient.vue'
 import './assets/liquid-theme.css'
+import './assets/view-redesign.css'
 
 const route = useRoute()
 

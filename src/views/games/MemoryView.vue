@@ -31,7 +31,7 @@
 
     <!-- TÍTULO PRINCIPAL -->
     <div class="hero">
-      <h1> MemoTIC - Memorama Educativo</h1>
+      <h1>Memorama - {{ nombreJuego || 'Memorama Educativo' }}</h1>
 
       <p>
         Encuentra las parejas asociando cada concepto de TICs
@@ -96,7 +96,13 @@
           <div v-if="!isTeacher">
 
             <!-- MENSAJE -->
-            <div class="status-banner">
+            <div
+              class="status-banner"
+              :class="{
+                'success-banner': mensajeEstado.includes('¡Correcto!') || mensajeEstado.includes('🏆'),
+                'mismatch-banner': mensajeEstado.includes('No coinciden')
+              }"
+            >
               <p>{{ mensajeEstado }}</p>
             </div>
 
@@ -220,6 +226,8 @@ const API_URL = computed(
 // Ya no existen conceptos escritos manualmente.
 // Todo se obtiene de MySQL.
 
+const nombreJuego = ref('')
+
 const conceptos = ref([])
 
 const cargando = ref(true)
@@ -300,6 +308,18 @@ const fetchConceptos = async () => {
     }
 
     const data = await res.json()
+
+    try {
+      const respuestaJuego = await fetch(
+        `http://localhost:3000/api/juegos/${idJuego.value}`
+      )
+      if (respuestaJuego.ok) {
+        const juego = await respuestaJuego.json()
+        nombreJuego.value = juego.nombre || ''
+      }
+    } catch (errorNombre) {
+      console.warn('No se pudo cargar el nombre del juego:', errorNombre)
+    }
 
     // ====================================
     // CONVERSIÓN
@@ -990,32 +1010,28 @@ onUnmounted(() => {
 ======================================== */
 
 .status-banner {
-  background: #f3f4f6;
-
-  border: 1px solid #e5e7eb;
-
-  border-radius: 12px;
-
-  padding: 12px;
-
-  text-align: center;
-
-  font-weight: 700;
-
-  font-size: 1rem;
-
   margin-bottom: 20px;
-
-  color: #111827;
+  padding: 12px;
+  border: 1px solid #c7d2fe;
+  border-radius: 12px;
+  background: rgba(99, 102, 241, 0.12);
+  color: #312e81;
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
+.error-banner,
+.mismatch-banner {
+  border-color: #f5c2c7;
+  background: #f8d7da;
+  color: #842029;
+}
 
-.error-banner {
-  color: #b91c1c;
-
-  background: #fef2f2;
-
-  border-color: #fecaca;
+.success-banner {
+  border-color: #86efac;
+  background: #dcfce7;
+  color: #166534;
 }
 
 
@@ -1548,7 +1564,277 @@ onUnmounted(() => {
 @media(max-width:500px){.completion-card{padding:24px 18px}}
 </style>
 <style scoped>
-.completion-card{background:#16a34a;color:#fff;border-color:rgba(255,255,255,.55)}
-.completion-card h2,.completion-card p,.completion-card strong{color:#fff}
+.completion-card{background:#16a34a;color:#000;border-color:rgba(255,255,255,.55)}
+.completion-card h2,.completion-card .completion-copy{color:#fff}
+.completion-card strong,.completion-card span,.completion-primary,.completion-secondary{color:#000}
 .final-stats p{background:rgba(255,255,255,.17)}
+</style>
+
+<style scoped>
+/* Propuesta visual aplicada: panel suave e índigo, con aciertos verdes. */
+.memory-container {
+  width: min(1080px, calc(100% - 32px));
+  max-width: 1080px;
+  margin: 24px auto;
+  padding: clamp(20px, 4vw, 42px);
+  overflow: hidden;
+  border: 1px solid rgba(199, 210, 254, 0.8);
+  border-radius: 30px;
+  background:
+    radial-gradient(ellipse at 8% 0%, rgba(199, 210, 254, 0.46), transparent 34%),
+    linear-gradient(145deg, #ffffff 0%, #f8faff 55%, #f2f4ff 100%);
+  box-shadow: 0 24px 70px rgba(49, 46, 129, 0.12);
+}
+
+.memory-header {
+  border-color: rgba(199, 210, 254, 0.72);
+}
+
+.brand .icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #6366f1, #4338ca);
+  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.24);
+}
+
+.brand .icon::before {
+  content: '✦';
+  color: #fff;
+  font-size: 20px;
+}
+
+.brand .title,
+.hero h1 {
+  color: #312e81;
+}
+
+.hero {
+  padding: 10px 0 6px;
+}
+
+.hero h1 {
+  letter-spacing: -0.04em;
+  font-size: clamp(1.8rem, 4vw, 2.65rem);
+}
+
+.hero p {
+  color: #626b88;
+  font-size: 1rem;
+}
+
+.metrics-grid {
+  gap: 14px;
+}
+
+.metric-card {
+  border: 1px solid rgba(199, 210, 254, 0.72);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 8px 22px rgba(49, 46, 129, 0.06);
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.metric-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(49, 46, 129, 0.1);
+}
+
+.metric-label {
+  color: #656b8c;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.metric-value {
+  color: #4338ca;
+}
+
+.status-banner {
+  border-radius: 16px;
+  box-shadow: 0 7px 18px rgba(49, 46, 129, 0.06);
+}
+
+.tablero {
+  max-width: 880px;
+  margin: 0 auto 28px;
+  gap: clamp(10px, 2vw, 18px);
+}
+
+.carta {
+  min-width: 0;
+  height: clamp(132px, 16vw, 168px);
+  border-radius: 20px;
+  transition: transform 180ms ease, filter 180ms ease;
+}
+
+.carta:not(.inactiva):hover {
+  transform: none;
+}
+
+.tablero {
+  position: relative;
+  isolation: isolate;
+  row-gap: 32px;
+}
+
+.carta {
+  position: relative;
+  z-index: 0;
+  transform: none !important;
+}
+
+.carta.volteada,
+.carta.encontrada {
+  z-index: 2;
+}
+
+.interior {
+  transform: rotateY(0deg);
+  transform-origin: center center;
+  transform-style: preserve-3d;
+  transition: transform 450ms ease;
+}
+
+.carta.volteada .interior,
+.carta.encontrada .interior {
+  transform: rotateY(180deg);
+}
+
+.frente,
+.reverso {
+  inset: 0;
+  backface-visibility: hidden;
+}
+
+.frente {
+  transform: rotateY(0deg);
+}
+
+.reverso {
+  transform: rotateY(180deg);
+}
+
+.frente,
+.reverso {
+  border-radius: 20px;
+  box-shadow: 0 12px 25px rgba(49, 46, 129, 0.12);
+}
+
+.frente {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background:
+    radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.22), transparent 28%),
+    linear-gradient(145deg, #6366f1, #4338ca 72%, #3730a3);
+}
+
+.frente::before,
+.frente::after {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 14px;
+  color: rgba(255, 255, 255, 0.88);
+  content: '✦';
+}
+
+.frente::before {
+  width: 54px;
+  height: 54px;
+  font-size: 28px;
+}
+
+.frente::after {
+  right: 12px;
+  bottom: 12px;
+  width: 24px;
+  height: 24px;
+  border-radius: 9px;
+  font-size: 13px;
+  opacity: 0.65;
+}
+
+.reverso {
+  border: 2px solid #a5b4fc;
+  background: rgba(255, 255, 255, 0.96);
+  color: #27235f;
+  box-shadow: 0 12px 25px rgba(49, 46, 129, 0.1);
+}
+
+.reverso.es-concepto {
+  border-color: #818cf8;
+  background: linear-gradient(155deg, #fff, #f3f2ff);
+}
+
+.tipo-badge {
+  border: 1px solid #c7d2fe;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4338ca;
+  padding: 4px 9px;
+  letter-spacing: 0.06em;
+}
+
+.texto-carta {
+  overflow-wrap: anywhere;
+  font-size: clamp(0.82rem, 1.5vw, 1rem);
+  line-height: 1.35;
+}
+
+.carta.encontrada .reverso {
+  border-color: #4ade80;
+  background: linear-gradient(150deg, #f0fdf4, #dcfce7);
+  color: #166534;
+  box-shadow: 0 10px 24px rgba(34, 197, 94, 0.17);
+}
+
+.btn-secondary {
+  border: 1px solid #c7d2fe;
+  border-radius: 12px;
+  background: #eef2ff;
+  color: #3730a3;
+  padding: 10px 18px;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.btn-secondary:hover {
+  transform: translateY(-1px);
+  background: #e0e7ff;
+}
+
+.completion-card {
+  border-radius: 30px;
+  box-shadow: 0 30px 90px rgba(15, 23, 42, 0.35), 0 0 0 100vmax rgba(15, 23, 42, 0.42);
+}
+
+@media (max-width: 700px) {
+  .memory-container {
+    width: min(100% - 20px, 600px);
+    padding: 18px 14px;
+    border-radius: 24px;
+  }
+
+  .tablero {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 11px;
+    row-gap: 26px;
+  }
+
+  .carta {
+    height: clamp(128px, 31vw, 158px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .metric-card,
+  .carta,
+  .btn-secondary {
+    transition: none;
+  }
+}
 </style>

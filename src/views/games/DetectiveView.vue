@@ -532,17 +532,26 @@ const obtenerEnigmas = async () => {
       datos
     )
 
-    enigmas.value = datos.map(enigma => ({
+    const enigmasCargados = datos.map(enigma => ({
       id: enigma.id_enigma,
       subject: enigma.materia,
       title: enigma.titulo,
-      answer: enigma.respuesta,
+      answer: enigma.respuesta ?? enigma.answer ?? enigma.solucion ?? enigma.respuesta_correcta ?? '',
       clues: [
         enigma.pista_1,
         enigma.pista_2,
         enigma.pista_3
       ]
     }))
+
+    const enigmaSinRespuesta = enigmasCargados.find(enigma => !String(enigma.answer).trim())
+    if (enigmaSinRespuesta) {
+      throw new Error(
+        'El backend no devolvió la respuesta de uno de los enigmas. Reinicia el backend e inténtalo de nuevo.'
+      )
+    }
+
+    enigmas.value = enigmasCargados
 
     selectedSubjectFilter.value = 'ALL'
     currentCaseIndex.value = 0

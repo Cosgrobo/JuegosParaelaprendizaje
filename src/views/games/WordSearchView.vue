@@ -115,7 +115,17 @@ const cargarPalabras = async () => {
       )
     }
 
-    palabras.value = datos.map(item => item.palabra.toUpperCase())
+    if (!Array.isArray(datos)) {
+      throw new Error('El servidor devolvió un formato inválido para las palabras')
+    }
+
+    palabras.value = datos.map((item) => {
+      const palabra = String(item?.palabra ?? '').trim()
+      if (!palabra) {
+        throw new Error('El servidor no devolvió una palabra. Reinicia el backend y vuelve a intentarlo.')
+      }
+      return palabra.toUpperCase()
+    })
     pistas.value = datos.map(item => item.pista)
 
     if (palabras.value.length === 0) {
@@ -1071,6 +1081,7 @@ onUnmounted(() => {
           <li
             v-for="palabra in palabras"
             :key="palabra"
+            :class="{ encontrada: palabrasEncontradas.some(item => item.palabra === palabra) }"
           >
 
             {{ palabra }}

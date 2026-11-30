@@ -43,14 +43,14 @@ let temporizador = null
 // ==========================================
 
 const colores = [
-  '#ef5350',
-  '#26a69a',
-  '#42a5f5',
-  '#66bb6a',
-  '#ffa726',
-  '#ab47bc',
-  '#7e57c2',
-  '#ec407a'
+  '#ff5d73',
+  '#ff922b',
+  '#ffd166',
+  '#8ac926',
+  '#06d6a0',
+  '#4cc9f0',
+  '#4895ef',
+  '#c77dff'
 ]
 
 // ==========================================
@@ -608,7 +608,7 @@ onUnmounted(() => {
 
           <section
             class="resultado-card"
-            :class="respuestaFueCorrecta ? 'es-correcta' : 'es-incorrecta'"
+            :class="[respuestaFueCorrecta ? 'es-correcta' : 'es-incorrecta', { 'partida-finalizada': juegoTerminado }]"
             role="dialog"
             aria-modal="true"
             :aria-label="respuestaFueCorrecta ? 'Respuesta correcta' : 'Respuesta incorrecta'"
@@ -806,7 +806,7 @@ onUnmounted(() => {
 
   border-left: 20px solid transparent;
   border-right: 20px solid transparent;
-  border-top: 38px solid #111827;
+  border-top: 38px solid #db2777;
 
   margin-bottom: -5px;
 
@@ -843,11 +843,21 @@ onUnmounted(() => {
 
   text-align: center;
 
-  color: white;
+  padding: 6px 9px;
 
-  font-weight: bold;
+  border: 1px solid rgba(255, 255, 255, 0.96);
 
-  font-size: 16px;
+  border-radius: 999px;
+
+  background: rgba(255, 255, 255, 0.96);
+
+  color: #25234f;
+
+  font-weight: 800;
+
+  font-size: 14px;
+
+  box-shadow: 0 3px 10px rgba(37, 35, 79, 0.18);
 
   transform-origin:
     65px 15px;

@@ -223,6 +223,7 @@ app.get('/api/juegos/:id/palabras-sopa', async (req, res) => {
       `
       SELECT
         id_palabra,
+        palabra,
         CHAR_LENGTH(palabra) AS longitud,
         pista
       FROM palabras_sopa
@@ -327,6 +328,8 @@ app.get('/api/juegos/:id/crucigrama', async (req, res) => {
     const [palabras] = await conexion.query(`
       SELECT
         id_palabra,
+        id_juego,
+        palabra,
         CHAR_LENGTH(palabra) AS longitud,
         pista,
         fila,
@@ -657,7 +660,8 @@ app.get('/api/juegos/:id/preguntas', async (req, res) => {
         opcion_a,
         opcion_b,
         opcion_c,
-        opcion_d
+        opcion_d,
+        respuesta_correcta
       FROM preguntas
       WHERE id_juego = ?
       ORDER BY id_pregunta
@@ -1267,6 +1271,7 @@ app.get('/api/juegos/:id/enigmas', async (req, res) => {
         id_juego,
         materia,
         titulo,
+        respuesta,
         pista_1,
         pista_2,
         pista_3
@@ -1445,6 +1450,7 @@ app.get('/api/juegos/:id/memorama', async (req, res) => {
     const [parejas] = await conexion.query(
       `
       SELECT
+        id_pareja,
         elemento_1,
         elemento_2
       FROM parejas_memorama
@@ -1454,10 +1460,7 @@ app.get('/api/juegos/:id/memorama', async (req, res) => {
       [id]
     )
 
-    const cartas = parejas.flatMap((pareja) => [pareja.elemento_1, pareja.elemento_2])
-      .sort(() => Math.random() - 0.5)
-      .map((elemento) => ({ tarjeta: crypto.randomUUID(), elemento }))
-    res.json({ cartas })
+    res.json(parejas)
 
   } catch (error) {
 
@@ -1605,6 +1608,7 @@ app.get('/api/juegos/:id/crucigrama', async (req, res) => {
       SELECT
         id_palabra,
         id_juego,
+        palabra,
         CHAR_LENGTH(palabra) AS longitud,
         pista,
         fila,
