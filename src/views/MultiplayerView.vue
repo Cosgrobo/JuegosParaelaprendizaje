@@ -10,6 +10,8 @@ if (!usuario || !token) router.replace('/')
 const headers = computed(() => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }))
 const juegos = ref([]), codigo = ref(''), sala = ref(null), contenido = ref([]), tipo = ref(''), error = ref(''), aviso = ref(''), cargando = ref(false)
 const idJuego = ref(''), limite = ref(300), respuesta = ref(''), seleccion = ref(''), seleccionadas = ref([]), girando = ref(false), anguloRuleta = ref(0), giroSolicitado = ref(false)
+const cartasMemoramaVisibles = ref({}), comprobandoMemorama = ref(false)
+const segmentosRuletaEnGiro = ref(null)
 let polling = null
 let accionesRuletaVistas = new Set()
 const miId = Number(usuario?.id_usuario)
@@ -18,16 +20,52 @@ const esAnfitrion = computed(() => Number(sala.value?.sala?.id_anfitrion) === mi
 const permitido = computed(() => sala.value?.sala?.modalidad === 'colaborativa' || miTurno.value)
 const esSopa = computed(() => tipo.value.toLowerCase().includes('sopa'))
 const esCrucigrama = computed(() => tipo.value.toLowerCase().includes('crucigrama'))
+const esQuiz = computed(() => tipo.value.toLowerCase().includes('quiz') || tipo.value.toLowerCase().includes('pregunta'))
+const esRuleta = computed(() => tipo.value.toLowerCase().includes('ruleta'))
+const etiquetaJuego = computed(() => esSopa.value ? 'Sopa de letras' : esCrucigrama.value ? 'Crucigrama' : tipo.value.toLowerCase().includes('memorama') ? 'Memorama' : esQuiz.value ? 'Quiz de preguntas' : esRuleta.value ? 'Ruleta de preguntas' : 'Detective')
+const iconoJuego = computed(() => esSopa.value ? '⌕' : esCrucigrama.value ? '▦' : tipo.value.toLowerCase().includes('memorama') ? '▧' : esQuiz.value || esRuleta.value ? '◉' : '⌑')
+const descripcionJuego = computed(() => esSopa.value ? 'Encuentra todas las palabras antes que tu rival. Cada acierto vale menos conforme avanza el reloj.' : esCrucigrama.value ? sala.value?.sala?.modalidad === 'colaborativa' ? 'Resuelvan las pistas en equipo y completen el tablero.' : 'Resuelve una pista en tu turno y suma puntos.' : tipo.value.toLowerCase().includes('memorama') ? 'Voltea dos fichas por turno. Las parejas correctas se quedan descubiertas.' : esQuiz.value ? 'Lee cada pregunta y elige la opción correcta en tu turno.' : esRuleta.value ? 'Gira la ruleta, responde la pregunta y gana puntos.' : 'Usa las pistas para resolver cada caso antes que tu rival.')
+function pistaDetective(item, numero) {
+  const claves = [`pista_${numero}`, `pista${numero}`, `clue_${numero}`, `clue${numero}`]
+  const valor = claves.map(clave => item?.[clave]).find(pista => typeof pista === 'string' && pista.trim())
+    ?? item?.pistas?.[numero - 1]
+    ?? item?.clues?.[numero - 1]
+  return typeof valor === 'string' && valor.trim() ? valor.trim() : 'Pista no disponible'
+}
 const respuestasCrucigrama = ref({})
 const progresoSopa = computed(() => avance.value.progreso_por_usuario || {})
 const misPalabras = computed(() => (progresoSopa.value[String(miId)] || []).map(String))
+const celdasSopaPropias = computed(() => {
+  const propias = new Set(misPalabras.value)
+  const celdas = new Set()
+  for (const colocacion of avance.value.colocaciones || []) {
+    if (!propias.has(String(colocacion.id_palabra))) continue
+    for (const celda of colocacion.celdas || []) celdas.add(`${celda.fila}:${celda.columna}`)
+  }
+  for (const accion of sala.value?.acciones || []) {
+    if (accion.tipo_accion !== 'sopa' || !accion.acierto || Number(accion.id_usuario) !== miId) continue
+    const seleccion = accion.detalle?.seleccion || []
+    const palabraTablero = seleccion.map(celda => avance.value.tablero?.[celda.fila]?.[celda.columna] || '').join('')
+    if (palabraTablero === String(accion.detalle?.palabra || '')) {
+      for (const celda of seleccion) celdas.add(`${celda.fila}:${celda.columna}`)
+    }
+  }
+  return celdas
+})
 const palabrasRestantes = computed(() => Math.max(0, Number(avance.value.total || 0) - misPalabras.value.length))
-const rankingSopa = computed(() => (sala.value?.participantes || []).map(j => ({ ...j, encontradas: (progresoSopa.value[String(j.id_usuario)] || []).length, restantes: Math.max(0, Number(avance.value.total || 0) - (progresoSopa.value[String(j.id_usuario)] || []).length) })).sort((a,b) => b.puntuacion-a.puntuacion))
+const rankingSopa = computed(() => (sala.value?.participantes || []).filter(j => Number(j.id_usuario) !== miId).map(j => ({ ...j, encontradas: (progresoSopa.value[String(j.id_usuario)] || []).length, restantes: Math.max(0, Number(avance.value.total || 0) - (progresoSopa.value[String(j.id_usuario)] || []).length) })).sort((a,b) => b.puntuacion-a.puntuacion))
 const rivalCerca = computed(() => rankingSopa.value.find(j => Number(j.id_usuario) !== miId && j.restantes > 0 && j.restantes <= 2))
 const avance = computed(() => sala.value?.avance || {})
 const juegoEnCurso = computed(() => sala.value?.sala?.estado === 'en_curso')
-const segmentosRuleta = computed(() => contenido.value.filter(item => item.id_pregunta))
-const gradienteRuleta = computed(() => { const n=Math.max(1,segmentosRuleta.value.length); const colors=['#6256e8','#18a9b8','#ec8d36','#d94c7d','#5269c9','#39a77a']; return `conic-gradient(${Array.from({length:n},(_,i)=>`${colors[i%colors.length]} ${i*100/n}% ${(i+1)*100/n}%`).join(',')})` })
+const segmentosRuleta = computed(() => {
+  const usadas = new Set((avance.value.preguntas_usadas || []).map(String))
+  return contenido.value.filter(item => item.id_pregunta && !usadas.has(String(item.id_pregunta)))
+})
+const preguntasQuiz = computed(() => contenido.value.filter(item => item.id_pregunta))
+const preguntaQuizActual = computed(() => preguntasQuiz.value.find(item => !encontrada(item.id_pregunta)) || null)
+const progresoQuiz = computed(() => preguntasQuiz.value.length - preguntasQuiz.value.filter(item => !encontrada(item.id_pregunta)).length)
+const segmentosRuedaRuleta = computed(() => segmentosRuletaEnGiro.value || segmentosRuleta.value)
+const gradienteRuleta = computed(() => { const n=Math.max(1,segmentosRuedaRuleta.value.length); const colors=['#6256e8','#18a9b8','#ec8d36','#d94c7d','#5269c9','#39a77a']; return `conic-gradient(${Array.from({length:n},(_,i)=>`${colors[i%colors.length]} ${i*100/n}% ${(i+1)*100/n}%`).join(',')})` })
 const tiempo = computed(() => { const n = Math.max(0, sala.value?.sala?.tiempo_restante || 0); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` })
 const tableroCrucigrama = computed(() => {
   const tablero = Array.from({length:10}, () => Array.from({length:15}, () => ({letra:'', activa:false, numero:null})))
@@ -49,10 +87,21 @@ const tableroCrucigrama = computed(() => {
 const resultadoFinal = ref(null)
 const resultadoFinalMostrado = ref('')
 function formatearDuracion(segundos) { const n=Math.max(0,Number(segundos)||0); return Math.floor(n/60) + ' min ' + (n%60) + ' s' }
+function tiempoFinalizacionSopa(id) {
+  const segundos = avance.value.tiempo_finalizacion_por_usuario?.[String(id)]
+  if (segundos === undefined) return ''
+  return `${Math.floor(segundos / 60)}:${String(Math.floor(segundos % 60)).padStart(2, '0')}`
+}
 async function api(path, options = {}) {
   const res = await fetch(`/api${path}`, { ...options, headers: { ...headers.value, ...(options.headers || {}) } })
+  const contentType = res.headers.get('content-type') || ''
+  if (!contentType.toLowerCase().includes('application/json')) {
+    const body = await res.text().catch(() => '')
+    const detalle = body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
+    throw new Error(`Respuesta inesperada del servidor (HTTP ${res.status})${detalle ? `: ${detalle}` : ''}`)
+  }
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.mensaje || 'No se pudo completar la solicitud')
+  if (!res.ok) throw new Error(data.mensaje || `Error del servidor (HTTP ${res.status})`)
   return data
 }
 async function cargarJuegos() {
@@ -71,9 +120,14 @@ async function crearSala() { error.value=''; try { const r = await api('/salas',
 async function unirse(silencioso=false) { error.value=''; try { await api(`/salas/${encodeURIComponent(codigo.value.trim().toUpperCase())}/unirse`,{method:'POST',body:'{}'}); await actualizar(); iniciarPolling(); if(!silencioso) aviso.value='Te uniste a la sala.' } catch(e) { error.value=e.message } }
 async function actualizar() {
   if (!codigo.value || !token) return
+  const segmentosAntesDeActualizar = [...segmentosRuleta.value]
   try {
     const estado = await api(`/salas/${encodeURIComponent(codigo.value.trim().toUpperCase())}`)
     sala.value = estado
+    if (estado.avance?.carta_pendiente && Number(estado.avance.carta_pendiente.id_usuario) === miId) {
+      seleccionadas.value = [estado.avance.carta_pendiente.token]
+      cartasMemoramaVisibles.value = { ...cartasMemoramaVisibles.value, [estado.avance.carta_pendiente.token]: estado.avance.carta_pendiente.elemento }
+    }
     const spins=(estado.acciones||[]).filter(a=>a.tipo_accion==='girar')
     if (!accionesRuletaVistas.size) spins.forEach(a=>accionesRuletaVistas.add(Number(a.id_accion)))
     if (estado.sala.estado === 'en_curso') {
@@ -84,7 +138,7 @@ async function actualizar() {
         for (const spin of spins) {
           if (accionesRuletaVistas.has(Number(spin.id_accion))) continue
           accionesRuletaVistas.add(Number(spin.id_accion))
-          if (Number(spin.id_usuario)!==miId) animarRuleta(spin.detalle?.segmento ?? 0, spin.detalle?.total_segmentos || c.contenido.length)
+          if (Number(spin.id_usuario)!==miId) animarRuleta(spin.detalle?.segmento ?? 0, spin.detalle?.total_segmentos || segmentosAntesDeActualizar.length, segmentosAntesDeActualizar)
         }
       }
     }
@@ -94,13 +148,15 @@ async function actualizar() {
       const maximo = Number(jugadores[0]?.puntuacion || 0)
       const lideres = jugadores.filter(j => Number(j.puntuacion) === maximo)
       const general = estado.partida?.resultado_general
-      const empate = general === 'empate' || (general !== 'ganador' && lideres.length > 1)
-      const ganadores = general === 'ganador' ? jugadores.filter(j => j.resultado === 'ganador') : lideres
+      const ganadores = jugadores.filter(j => j.resultado === 'ganador')
+      const empatados = jugadores.filter(j => j.resultado === 'empate')
+      const empate = general === 'empate' || empatados.length > 1 || (!ganadores.length && !empatados.length && general !== 'ganador' && lideres.length > 1)
       const colaborativa = general === 'objetivo_cumplido'
+      const resultadoJugadores = empatados.length ? empatados : ganadores.length ? ganadores : lideres
       resultadoFinal.value = {
         titulo: colaborativa ? '¡Objetivo colaborativo cumplido!' : empate ? '¡La partida terminó en empate!' : general === 'tiempo_agotado' ? '¡Se agotó el tiempo!' : '¡Partida terminada!',
         etiqueta: colaborativa ? 'Mayor puntuación del equipo' : general === 'tiempo_agotado' ? 'Líder al finalizar' : empate ? 'Jugadores empatados' : 'Ganador',
-        jugadores: (colaborativa || general === 'tiempo_agotado' || empate ? lideres : ganadores).map(j => ({ nombre:j.nombre, puntuacion:j.puntuacion })),
+        jugadores: (colaborativa ? lideres : resultadoJugadores).map(j => ({ nombre:j.nombre, puntuacion:j.puntuacion })),
         duracion: formatearDuracion(estado.partida?.tiempo_transcurrido ?? estado.sala.tiempo_transcurrido),
         codigo: estado.sala.codigo
       }
@@ -118,25 +174,38 @@ async function accion(item, valor, type='respuesta', selecciones=null) {
     return data
   } catch(e) { error.value=e.message; return null }
 }
+async function pedirPistaDetective(item) {
+  error.value=''; aviso.value=''
+  try {
+    const data = await api(`/salas/${encodeURIComponent(codigo.value)}/detective/pista`, {
+      method:'POST',
+      body:JSON.stringify({ clave_accion:crypto.randomUUID(), objetivo:item.id_enigma }),
+    })
+    aviso.value = data.mensaje
+    await actualizar()
+  } catch(e) { error.value=e.message }
+}
 async function responderCrucigrama(item) {
   const valor=String(respuestasCrucigrama.value[item.id_palabra] || '').trim()
   if (!valor || encontrada(item.id_palabra)) return
   await accion(item.id_palabra,valor,'crucigrama')
 }
-function animarRuleta(segmento,total) {
+function animarRuleta(segmento,total,sectores=segmentosRuleta.value) {
   if (girando.value) return
+  segmentosRuletaEnGiro.value = [...sectores]
   girando.value=true
   const n=Math.max(1,Number(total)||1), centro=(Number(segmento)%n)*360/n+180/n
   const actual=((anguloRuleta.value%360)+360)%360
   anguloRuleta.value += 1800 + ((360-centro-actual+720)%360)
-  window.setTimeout(async()=>{ girando.value=false; await actualizar() },4200)
+  window.setTimeout(async()=>{ girando.value=false; segmentosRuletaEnGiro.value=null; await actualizar() },4200)
 }
 async function girar() {
   if(giroSolicitado.value||girando.value)return
+  const sectoresAntes = [...segmentosRuleta.value]
   error.value=''; giroSolicitado.value=true
   try {
     const data=await api(`/salas/${codigo.value}/girar`,{method:'POST',body:JSON.stringify({clave_accion:crypto.randomUUID()})})
-    animarRuleta(data.segmento,data.total_segmentos)
+    animarRuleta(data.segmento,data.total_segmentos,sectoresAntes)
     await actualizar()
   } catch(e) { error.value=e.message } finally { giroSolicitado.value=false }
 }
@@ -189,13 +258,65 @@ function seguirSeleccionPuntero(evento) {
 }
 const letraSeleccionada = computed(() => seleccionadas.value.map(c=>avance.value.tablero?.[c.fila]?.[c.columna]||'').join(''))
 function celdaSopa(fila,columna) {
-  const acciones=sala.value?.acciones?.filter(a=>a.tipo_accion==='sopa'&&a.acierto&&a.detalle?.seleccion?.some(c=>Number(c.fila)===fila&&Number(c.columna)===columna)) || []
-  if (!acciones.length) return ''
-  return acciones.some(a=>Number(a.id_usuario)===miId) ? 'mine' : 'rival'
+  return celdasSopaPropias.value.has(`${fila}:${columna}`) ? 'mine' : ''
+}
+function jugadoresQueEncontraron(idPalabra) {
+  return (sala.value?.participantes || []).filter(jugador =>
+    (progresoSopa.value[String(jugador.id_usuario)] || []).map(String).includes(String(idPalabra)),
+  )
 }
 async function enviarSopa() { if(seleccionadas.value.length>=2) { seleccionEnCurso=false; const extremos=[seleccionadas.value[0],seleccionadas.value[seleccionadas.value.length-1]].map(cell=>({...cell})); await accion('busqueda','', 'sopa', extremos) } }
-function alternarCarta(token) { if(seleccionadas.value.includes(token)) seleccionadas.value=seleccionadas.value.filter(x=>x!==token); else if(seleccionadas.value.length<2) seleccionadas.value.push(token) }
-async function enviarMemorama() { if(seleccionadas.value.length===2) await accion('memorama','', 'memorama', [...seleccionadas.value]) }
+function cartaEncontrada(token) { return (avance.value.cartas_resueltas || []).some(carta => carta.token === token) }
+function elementoVisibleMemorama(carta) {
+  if (cartasMemoramaVisibles.value[carta.token] !== undefined) return cartasMemoramaVisibles.value[carta.token]
+  const resuelta = (avance.value.cartas_resueltas || []).find(item => item.token === carta.token)
+  if (resuelta) return resuelta.elemento
+  const pendiente = avance.value.carta_pendiente
+  if (pendiente?.token === carta.token) return pendiente.elemento
+  for (const accion of sala.value?.acciones || []) {
+    if (accion.tipo_accion !== 'memorama') continue
+    const revelada = accion.detalle?.reveladas?.find(item => item.token === carta.token)
+    if (revelada) return revelada.elemento
+  }
+  return null
+}
+async function voltearCarta(carta) {
+  if (comprobandoMemorama.value || !juegoEnCurso.value || !permitido.value || cartaEncontrada(carta.token)) return
+  const primera = seleccionadas.value[0] || avance.value.carta_pendiente?.token
+  if (primera === carta.token) return
+  comprobandoMemorama.value = true
+  error.value = ''
+  aviso.value = ''
+  try {
+    const data = await api(`/salas/${encodeURIComponent(codigo.value)}/memorama/voltear`, {
+      method: 'POST',
+      body: JSON.stringify({ clave_accion: crypto.randomUUID(), token: carta.token }),
+    })
+    if (data.esperando_segunda) {
+      seleccionadas.value = [carta.token]
+      cartasMemoramaVisibles.value = { ...cartasMemoramaVisibles.value, [carta.token]: data.carta.elemento }
+      aviso.value = data.mensaje
+      await actualizar()
+      return
+    }
+    for (const revelada of data.cartas || []) {
+      cartasMemoramaVisibles.value = { ...cartasMemoramaVisibles.value, [revelada.token]: revelada.elemento }
+    }
+    seleccionadas.value = [primera, carta.token]
+    aviso.value = data.mensaje
+    await actualizar()
+    seleccionadas.value = []
+    if (!data.acierto) {
+      const ocultar = [primera, carta.token]
+      window.setTimeout(() => {
+        const visibles = { ...cartasMemoramaVisibles.value }
+        ocultar.forEach(token => { delete visibles[token] })
+        cartasMemoramaVisibles.value = visibles
+      }, 1100)
+    }
+  } catch(e) { error.value = e.message }
+  finally { comprobandoMemorama.value = false }
+}
 function encontrada(id) { return (avance.value.completados||[]).map(String).includes(String(id)) }
 function autor(id) { return sala.value?.participantes?.find(p=>Number(p.id_usuario)===Number(id))?.nombre || 'Jugador' }
 async function salirSala() { try { await api(`/salas/${codigo.value}/desconectarse`,{method:'POST',body:'{}'}) } catch {} sala.value=null; contenido.value=[]; codigo.value=''; clearInterval(polling) }
@@ -215,23 +336,28 @@ onMounted(cargarJuegos); onBeforeUnmount(()=>clearInterval(polling))
       <article v-if="modoLobby === 'unirse'" class="panel join-panel"><span class="tag">UNIRSE A UNA PARTIDA</span><h2>¿Tienes un código?</h2><p>Ingresa el código que te compartió el anfitrión para entrar a la misma partida.</p><label>Código de sala<input v-model="codigo" maxlength="8" placeholder="Ej. A4B91F2C" @keyup.enter="unirse"></label><button class="secondary" @click="unirse">Unirse a una partida</button></article>
     </section>
     <section v-else class="room-layout">
-      <article class="panel room-main"><div class="room-top"><div><span class="tag">SALA {{ sala.sala.codigo }}</span><h2>{{ sala.sala.juego }}</h2><p>{{ sala.sala.tipo }} · {{ esSopa ? 'Carrera de palabras: gana quien complete primero' : esCrucigrama ? (sala.sala.modalidad==='colaborativa' ? 'Colaborativa: resuelvan juntos' : 'Competitiva por turnos') : sala.sala.modalidad==='colaborativa'?'Colaborativa':'Competitiva por turnos' }}</p></div><button class="quiet" @click="salirSala">Salir de la sala</button></div>
+      <article class="panel room-main"><div class="room-top"><div><span class="tag">SALA {{ sala.sala.codigo }}</span><h2>{{ sala.sala.juego }}</h2><p>{{ sala.sala.tipo }} · {{ esSopa ? 'Carrera: completa primero; los aciertos valen menos conforme pasa el tiempo' : esCrucigrama ? (sala.sala.modalidad==='colaborativa' ? 'Colaborativa: resuelvan juntos' : 'Competitiva por turnos') : sala.sala.modalidad==='colaborativa'?'Colaborativa':'Competitiva por turnos' }}</p></div><button class="quiet" @click="salirSala">Salir de la sala</button></div>
         <div class="room-status"><span :class="['status-dot',sala.sala.estado]"></span>{{ sala.sala.estado==='esperando'?'Esperando jugadores':sala.sala.estado==='en_curso'?'Partida en curso':'Partida finalizada' }}<strong v-if="juegoEnCurso">{{ tiempo }}</strong></div>
         <div v-if="sala.sala.estado==='esperando'" class="waiting"><div class="share-code">{{ sala.sala.codigo }}</div><p>Comparte este código para invitar hasta 30 participantes. La partida se habilita cuando haya al menos dos conectados.</p><button v-if="esAnfitrion" class="primary" :disabled="sala.participantes.filter(p=>p.conectado).length<2" @click="iniciarPartida">Iniciar partida</button><small v-else>El anfitrión iniciará cuando todos estén listos.</small></div>
         <template v-else>
           <div v-if="!esSopa" class="progress-line"><span>Avance</span><strong>{{ avance.completados?.length||0 }} / {{ avance.total||0 }}</strong><div class="progress-track"><i :style="{width:`${avance.total?100*(avance.completados?.length||0)/avance.total:0}%`}"></i></div></div>
           <div v-if="juegoEnCurso && !esSopa && (!esCrucigrama || sala.sala.modalidad!=='colaborativa')" class="turn-banner">{{ permitido?'Es tu turno. ¡Haz tu jugada!':`Turno de ${autor(sala.sala.turno_usuario)}` }}</div>
+          <section v-if="juegoEnCurso" class="game-intro" :class="{ 'game-intro-live': permitido || esSopa }">
+            <span class="game-icon" aria-hidden="true">{{ iconoJuego }}</span>
+            <div class="game-intro-copy"><span class="game-kicker">DESAFÍO · {{ sala.sala.modalidad==='colaborativa'?'EN EQUIPO':'COMPETITIVO' }}</span><h3>{{ etiquetaJuego }}</h3><p>{{ descripcionJuego }}</p></div>
+            <span class="game-mode-pill"><i></i>{{ esSopa ? 'Todos juegan a la vez' : sala.sala.modalidad==='colaborativa' ? 'Jueguen juntos' : permitido ? 'Tu turno' : `Juega ${autor(sala.sala.turno_usuario)}` }}</span>
+          </section>
           <section v-if="esSopa" class="sopa-race">
             <div class="sopa-scoreboard">
-              <div class="my-race"><span>Tu avance</span><strong>{{ misPalabras.length }} / {{ avance.total }}</strong><small>{{ sala.participantes.find(j => Number(j.id_usuario)===miId)?.puntuacion || 0 }} puntos · {{ palabrasRestantes }} por encontrar</small></div>
-              <div v-for="jugador in rankingSopa" :key="jugador.id_usuario" class="race-player" :class="{ 'is-me': Number(jugador.id_usuario)===miId }"><span>{{ Number(jugador.id_usuario)===miId ? 'Tú' : jugador.nombre }}</span><b>{{ jugador.encontradas }}/{{ avance.total }}</b><small>{{ jugador.puntuacion }} pts</small></div>
+              <div class="my-race"><span>Tu avance</span><strong>{{ misPalabras.length }} / {{ avance.total }}</strong><small>{{ sala.participantes.find(j => Number(j.id_usuario)===miId)?.puntuacion || 0 }} puntos · {{ palabrasRestantes }} por encontrar</small><small v-if="tiempoFinalizacionSopa(miId)">Completaste en {{ tiempoFinalizacionSopa(miId) }}</small></div>
+              <div v-for="jugador in rankingSopa" :key="jugador.id_usuario" class="race-player"><span>{{ jugador.nombre }}</span><b>{{ jugador.encontradas }}/{{ avance.total }}</b><small>{{ jugador.puntuacion }} pts</small><small v-if="tiempoFinalizacionSopa(jugador.id_usuario)">Completó en {{ tiempoFinalizacionSopa(jugador.id_usuario) }}</small></div>
             </div>
             <div v-if="rivalCerca && juegoEnCurso" class="pressure-alert">⚡ {{ rivalCerca.nombre }} está a {{ rivalCerca.restantes }} {{ rivalCerca.restantes===1?'palabra':'palabras' }} de terminar. ¡Acelera!</div>
             <div class="sopa-instructions"><b>Encuentra las palabras en el tablero:</b><span>Mantén pulsado y arrastra en línea recta sobre las letras. Suelta para comprobar la palabra; también puedes ir en diagonal.</span></div>
-            <div class="word-list"><span v-for="item in contenido" :key="item.id_palabra" :class="{ mine: misPalabras.includes(String(item.id_palabra)), claimed: avance.primer_descubridor?.[String(item.id_palabra)] && !misPalabras.includes(String(item.id_palabra)) }"><b>{{ item.palabra || item.pista || 'Palabra' }}</b><small v-if="misPalabras.includes(String(item.id_palabra))">✓ Tú</small><small v-else-if="avance.primer_descubridor?.[String(item.id_palabra)]">{{ autor(avance.primer_descubridor[String(item.id_palabra)]) }} primero</small></span></div>
+            <div class="word-list"><span v-for="item in contenido" :key="item.id_palabra" :class="{ mine: misPalabras.includes(String(item.id_palabra)), claimed: !misPalabras.includes(String(item.id_palabra)) && jugadoresQueEncontraron(item.id_palabra).some(jugador => Number(jugador.id_usuario)!==miId) }"><b>{{ item.palabra || item.pista || 'Palabra' }}</b><small v-for="jugador in jugadoresQueEncontraron(item.id_palabra)" :key="jugador.id_usuario">✓ {{ Number(jugador.id_usuario)===miId ? 'Tú' : jugador.nombre }}</small></span></div>
             <div v-if="!avance.tablero && juegoEnCurso" class="sopa-missing">El tablero todavía no llegó desde el servidor. Reinicia el backend con Ctrl+C y <code>node server.js</code>, y luego recarga esta sala.</div>
 <div v-if="avance.tablero" class="wordsearch-grid" :style="{ '--grid-size': avance.tablero.length }">
-              <template v-for="(fila, f) in avance.tablero" :key="'fila-'+f"><button v-for="(letra, c) in fila" :key="`${f}-${c}`" type="button" :data-sopa-cell="true" :data-fila="f" :data-columna="c" :disabled="!juegoEnCurso" :class="{ selected: seleccionadas.some(x=>x.fila===f&&x.columna===c), found: celdaSopa(f,c)==='mine', 'found-rival': celdaSopa(f,c)==='rival' }" @pointerdown.prevent="iniciarSeleccion($event,f,c)" @pointerenter="continuarSeleccion(f,c)" @dragstart.prevent>{{ letra }}</button></template>
+              <template v-for="(fila, f) in avance.tablero" :key="'fila-'+f"><button v-for="(letra, c) in fila" :key="`${f}-${c}`" type="button" :data-sopa-cell="true" :data-fila="f" :data-columna="c" :disabled="!juegoEnCurso" :class="{ selected: seleccionadas.some(x=>x.fila===f&&x.columna===c), found: celdaSopa(f,c)==='mine' }" @pointerdown.prevent="iniciarSeleccion($event,f,c)" @pointerenter="continuarSeleccion(f,c)" @dragstart.prevent>{{ letra }}</button></template>
             </div>
             <div class="sopa-controls"><strong class="selected-word">{{ letraSeleccionada || 'Arrastra una palabra; se comprobará al soltar' }}</strong><button class="quiet" :disabled="!seleccionadas.length" @click="seleccionadas=[]; seleccionEnCurso=false">Limpiar selección</button></div>
 <p v-if="aviso||error" class="sopa-feedback" :class="{ 'feedback-error': error }">{{ error || aviso }}</p>
@@ -243,9 +369,47 @@ onMounted(cargarJuegos); onBeforeUnmount(()=>clearInterval(polling))
               <section><h3>Horizontales</h3><article v-for="item in contenido.filter(p=>p.direccion==='horizontal')" :key="item.id_palabra" class="crossword-clue"><div class="clue-text"><b>{{ contenido.findIndex(p=>String(p.id_palabra)===String(item.id_palabra))+1 }}. {{ item.pista }}</b><small>{{ item.longitud }} casillas</small><small v-if="encontrada(item.id_palabra)" class="clue-solved">✓ La resolvió {{ autor(sala.acciones.find(a=>a.objetivo==String(item.id_palabra)&&a.acierto)?.id_usuario) }} · +10 pts</small></div><form v-if="!encontrada(item.id_palabra)" @submit.prevent="responderCrucigrama(item)"><input v-model="respuestasCrucigrama[item.id_palabra]" :disabled="!juegoEnCurso||!permitido" :maxlength="item.longitud" autocomplete="off" placeholder="Respuesta"><button :disabled="!juegoEnCurso||!permitido||!respuestasCrucigrama[item.id_palabra]?.trim()">Resolver</button></form></article></section>
               <section><h3>Verticales</h3><article v-for="item in contenido.filter(p=>p.direccion==='vertical')" :key="item.id_palabra" class="crossword-clue"><div class="clue-text"><b>{{ contenido.findIndex(p=>String(p.id_palabra)===String(item.id_palabra))+1 }}. {{ item.pista }}</b><small>{{ item.longitud }} casillas</small><small v-if="encontrada(item.id_palabra)" class="clue-solved">✓ La resolvió {{ autor(sala.acciones.find(a=>a.objetivo==String(item.id_palabra)&&a.acierto)?.id_usuario) }} · +10 pts</small></div><form v-if="!encontrada(item.id_palabra)" @submit.prevent="responderCrucigrama(item)"><input v-model="respuestasCrucigrama[item.id_palabra]" :disabled="!juegoEnCurso||!permitido" :maxlength="item.longitud" autocomplete="off" placeholder="Respuesta"><button :disabled="!juegoEnCurso||!permitido||!respuestasCrucigrama[item.id_palabra]?.trim()">Resolver</button></form></article></section>
             </div>
-          </section>          <div v-else-if="tipo.toLowerCase().includes('ruleta')||tipo.toLowerCase().includes('pregunta')" class="question-area roulette-area"><div class="roulette-wrap"><span class="roulette-pointer">▼</span><div class="roulette-wheel" :style="{background:gradienteRuleta,transform:`rotate(${anguloRuleta}deg)`}"><span v-for="(item,i) in segmentosRuleta" :key="item.id_pregunta" class="wheel-label" :title="item.pregunta" :style="{transform:`translate(-50%,-50%) rotate(${(i+.5)*360/Math.max(1,segmentosRuleta.length)}deg) translateY(-100px) rotate(-${(i+.5)*360/Math.max(1,segmentosRuleta.length)}deg)`}">{{ item.pregunta }}</span><b class="wheel-hub">{{ girando?'…':'GIRO' }}</b></div></div><p>{{ girando?'La ruleta está girando…':permitido?'Es tu turno para girar.':`Turno de ${autor(sala.sala.turno_usuario)}` }}</p><div class="roulette-possibilities"><b>Preguntas que pueden tocar:</b><ol><li v-for="item in segmentosRuleta" :key="'posible-'+item.id_pregunta">{{ item.pregunta }}</li></ol></div><button v-if="!sala.pregunta_actual" class="primary" :disabled="!permitido||!juegoEnCurso||girando||giroSolicitado" @click="girar">{{ girando||giroSolicitado?'Girando…':'Girar ruleta' }}</button><div v-if="sala.pregunta_actual&&!girando" class="roulette-question"><h3>{{ sala.pregunta_actual.pregunta }}</h3><button v-for="key in ['a','b','c','d']" :key="key" class="option" :disabled="!permitido" @click="accion(sala.pregunta_actual.id_pregunta,key,'pregunta')">{{ key.toUpperCase() }} · {{ sala.pregunta_actual['opcion_'+key] }}</button></div></div>
-          <div v-else-if="tipo.toLowerCase().includes('memorama')" class="memory-grid"><button v-for="c in avance.cartas||[]" :key="c.token" :disabled="!juegoEnCurso||!permitido||encontrada(c.token)" :class="['memory-card',{revealed:seleccionadas.includes(c.token)||sala.acciones.some(a=>a.tipo_accion==='memorama'&&a.detalle?.reveladas?.some(r=>r.token===c.token))||encontrada(c.token)}]" @click="alternarCarta(c.token)">{{ seleccionadas.includes(c.token)||sala.acciones.some(a=>a.tipo_accion==='memorama'&&a.detalle?.reveladas?.some(r=>r.token===c.token))||encontrada(c.token)?(c.elemento||'✓'):'?' }}</button><button class="primary" :disabled="seleccionadas.length!==2||!permitido" @click="enviarMemorama">Comprobar pareja</button></div>
-          <div v-else-if="contenido.length" class="challenge-list"><div v-for="item in contenido" :key="item.id_enigma" class="challenge"><div><b>{{ item.titulo }} · {{ item.materia }}</b><small>{{ item.pista_1 }} · {{ item.pista_2 }} · {{ item.pista_3 }}</small></div><form v-if="!encontrada(item.id_enigma)" @submit.prevent="accion(item.id_enigma,respuesta,'detective')"><input v-model="respuesta" :disabled="!permitido||!juegoEnCurso" placeholder="Tu respuesta"><button :disabled="!permitido||!juegoEnCurso">Resolver</button></form><span v-else class="done">✓ Resuelto</span></div></div>
+          </section>          <section v-else-if="esQuiz" class="question-area quiz-round">
+            <div v-if="preguntaQuizActual" class="quiz-question-card">
+              <div class="quiz-question-heading"><span>PREGUNTA {{ preguntasQuiz.findIndex(item=>String(item.id_pregunta)===String(preguntaQuizActual.id_pregunta))+1 }} DE {{ preguntasQuiz.length }}</span><small>10 puntos</small></div>
+              <div class="quiz-progress"><span :style="{width:`${preguntasQuiz.length ? progresoQuiz/preguntasQuiz.length*100 : 0}%`}"></span></div>
+              <h3>{{ preguntaQuizActual.pregunta }}</h3>
+              <div class="quiz-options">
+                <button v-for="key in ['a','b','c','d']" :key="key" class="option" :disabled="!permitido||!juegoEnCurso" @click="accion(preguntaQuizActual.id_pregunta,key,'pregunta')"><b>{{ key.toUpperCase() }}</b><span>{{ preguntaQuizActual['opcion_'+key] }}</span></button>
+              </div>
+              <small v-if="juegoEnCurso&&!permitido" class="quiz-waiting">Turno de {{ autor(sala.sala.turno_usuario) }}.</small>
+            </div>
+            <div v-else class="quiz-complete-message">{{ preguntasQuiz.length ? '¡Todas las preguntas están resueltas!' : 'Este juego todavía no tiene preguntas.' }}</div>
+          </section>
+          <div v-else-if="esRuleta" class="question-area roulette-area"><div class="roulette-wrap"><span class="roulette-pointer">▼</span><div class="roulette-wheel" :style="{background:gradienteRuleta,transform:`rotate(${anguloRuleta}deg)`}"><span v-for="(item,i) in segmentosRuedaRuleta" :key="item.id_pregunta" class="wheel-label" :title="item.pregunta" :style="{transform:`translate(-50%,-50%) rotate(${(i+.5)*360/Math.max(1,segmentosRuedaRuleta.length)}deg) translateY(-100px) rotate(-${(i+.5)*360/Math.max(1,segmentosRuedaRuleta.length)}deg)`}">{{ item.pregunta }}</span><b class="wheel-hub">{{ girando?'…':'GIRO' }}</b></div></div><p>{{ girando?'La ruleta está girando…':permitido?'Es tu turno para girar.':`Turno de ${autor(sala.sala.turno_usuario)}` }}</p><button v-if="!sala.pregunta_actual" class="primary" :disabled="!permitido||!juegoEnCurso||girando||giroSolicitado||!segmentosRuleta.length" @click="girar">{{ girando||giroSolicitado?'Girando…':'Girar ruleta' }}</button><div v-if="sala.pregunta_actual&&!girando" class="roulette-question"><h3>{{ sala.pregunta_actual.pregunta }}</h3><button v-for="key in ['a','b','c','d']" :key="key" class="option" :disabled="!permitido" @click="accion(sala.pregunta_actual.id_pregunta,key,'pregunta')">{{ key.toUpperCase() }} · {{ sala.pregunta_actual['opcion_'+key] }}</button></div></div>
+          <div v-else-if="tipo.toLowerCase().includes('memorama')" class="memory-grid"><button v-for="c in avance.cartas||[]" :key="c.token" :disabled="!juegoEnCurso||!permitido||cartaEncontrada(c.token)||comprobandoMemorama" :class="['memory-card',{revealed:elementoVisibleMemorama(c)!==null,matched:cartaEncontrada(c.token)}]" @click="voltearCarta(c)"><span class="memory-card-face">{{ elementoVisibleMemorama(c) ?? '?' }}</span></button></div>
+          <section v-else-if="contenido.length" class="challenge-list detective-cases">
+            <article v-for="(item,index) in contenido" :key="item.id_enigma" class="challenge detective-case">
+              <header class="detective-case-header">
+                <span class="detective-case-number">CASO {{ String(index+1).padStart(2,'0') }}</span>
+                <span class="detective-subject">{{ item.materia || 'Detective escolar' }}</span>
+                <span class="detective-points">{{ item.puntos_posibles ?? 100 }} pts posibles</span>
+              </header>
+              <div class="detective-case-body">
+                <h3>{{ item.titulo || 'Expediente por resolver' }}</h3>
+                <p class="detective-prompt">Lee las pistas y descubre el concepto que tienen en común.</p>
+                <div class="detective-clues">
+                  <p><span>PISTA 1</span>{{ pistaDetective(item, 1) }}</p>
+                  <p><span>PISTA 2</span>{{ item.pista_2 ? pistaDetective(item, 2) : 'Pide la siguiente pista si necesitas más información.' }}</p>
+                  <p><span>PISTA 3</span>{{ item.pista_3 ? pistaDetective(item, 3) : 'La pista final ofrece una ayuda más directa.' }}</p>
+                </div>
+                <button v-if="Number(item.nivel_pista||1)<3&&!encontrada(item.id_enigma)" class="detective-hint-button" :disabled="!permitido||!juegoEnCurso" @click="pedirPistaDetective(item)">
+                  {{ Number(item.nivel_pista||1)===1 ? 'Revelar pista 2 · quedan 75 puntos' : 'Revelar pista 3 · quedan 50 puntos' }}
+                </button>
+              </div>
+              <form v-if="!encontrada(item.id_enigma)" class="detective-answer" @submit.prevent="accion(item.id_enigma,respuesta,'detective')">
+                <label :for="`detective-answer-${item.id_enigma}`">¿Qué concepto resuelve el caso?</label>
+                <div class="detective-answer-row"><input :id="`detective-answer-${item.id_enigma}`" v-model="respuesta" :disabled="!permitido||!juegoEnCurso" autocomplete="off" placeholder="Escribe tu deducción"><button :disabled="!permitido||!juegoEnCurso||!respuesta.trim()">Enviar respuesta</button></div>
+                <small v-if="!permitido">Espera tu turno para responder.</small>
+              </form>
+              <div v-else class="done detective-solved">✓ Caso resuelto · {{ autor(sala.acciones.find(a=>String(a.objetivo)===String(item.id_enigma)&&a.acierto)?.id_usuario) }} obtuvo los puntos</div>
+            </article>
+          </section>
           <div v-if="sala.sala.estado==='finalizada'" class="result-box"><h3>{{ sala.partida?.resultado_general==='empate'?'¡Hay empate!':sala.partida?.resultado_general==='objetivo_cumplido'?'¡Objetivo colaborativo cumplido!':sala.partida?.resultado_general==='ganador'?`Resultado: Ganador: ${sala.participantes.find(jugador=>jugador.resultado==='ganador')?.nombre||'Sin nombre'}`:`Resultado: ${sala.partida?.resultado_general||'partida finalizada'}` }}</h3><p>Resultados guardados para todos los participantes.</p></div>
         </template>
       </article>
@@ -283,6 +447,146 @@ onMounted(cargarJuegos); onBeforeUnmount(()=>clearInterval(polling))
 .wheel-label{width:82px;height:42px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;text-align:center;line-height:1.08;padding:3px;border-radius:8px;background:#ffffffdf;color:#26215d;font-weight:800;font-size:8px;overflow-wrap:anywhere}.roulette-possibilities{width:min(520px,100%);margin:6px auto 0;padding:12px 16px;border-radius:12px;background:#f5f5ff;color:#39366c;text-align:left}.roulette-possibilities>b{font-size:13px}.roulette-possibilities ol{margin:8px 0 0;padding-left:22px;display:grid;gap:5px}.roulette-possibilities li{font-size:12px;line-height:1.35}
 .selected-game{display:grid;gap:5px;margin-top:20px;padding:14px 16px;border:1px solid #e5e7f2;border-radius:12px;background:#f8f8ff}.selected-game span,.selected-game small{color:#777d96;font-size:12px}.selected-game strong{color:#2d2a64}
 .lobby-grid{max-width:640px;grid-template-columns:minmax(0,1fr);justify-content:center}
+
+/* Área de juego multijugador: jerarquía clara y superficies suaves. */
+.room-layout{align-items:start;gap:24px}
+.room-main{position:relative;overflow:hidden;background:linear-gradient(155deg,#fff 0%,#fff 72%,#f7f6ff 100%)}
+.room-main:has(.sopa-race),.room-main:has(.crossword-multiplayer),.room-main:has(.roulette-area),.room-main:has(.memory-grid),.room-main:has(.challenge-list){border-color:#e1e2f5}
+.room-status{border:1px solid #eceef8;background:#f8f9ff}
+.room-status strong{padding:7px 12px;border-radius:10px;background:#fff;color:#4f46e5;font-variant-numeric:tabular-nums;box-shadow:0 2px 8px #33314d0b}
+.progress-line{align-items:center;padding:15px 16px;border:1px solid #eceef7;border-radius:16px;background:#fff}
+.progress-track{height:10px;background:#eeeefa}
+.turn-banner{display:flex;align-items:center;gap:10px;padding:14px 16px;border:1px solid #dfe5ff;border-radius:14px;background:linear-gradient(100deg,#f0f3ff,#f8f7ff);color:#4540a1}
+.turn-banner::before{content:'✦';display:grid;place-items:center;width:28px;height:28px;border-radius:9px;background:#e3e7ff;color:#5149c8}
+.sopa-race,.crossword-multiplayer,.roulette-area,.memory-grid,.challenge-list{padding:20px;border:1px solid #ececf7;border-radius:20px;background:linear-gradient(145deg,#fbfbff,#f7f8ff)}
+.sopa-scoreboard{gap:12px}
+.my-race,.race-player{min-width:145px;padding:14px 16px;border:1px solid #e9e7ff;border-radius:15px;background:#fff;box-shadow:0 5px 16px #24235b08}
+.my-race{background:linear-gradient(135deg,#f0efff,#faf9ff)}
+.race-player.is-me{outline:2px solid #a5b4fc;outline-offset:1px}
+.word-list{gap:8px}
+.word-list span{padding:8px 11px;border-color:#e5e7f3;border-radius:999px;background:#fff}
+.wordsearch-grid{width:min(100%,600px);gap:5px;padding:14px;border:1px solid #e5e7f2;border-radius:20px;background:#fff;box-shadow:0 10px 28px #3030640c}
+.wordsearch-grid button{border-color:#e8eaf4;border-radius:9px;background:#fbfcff;box-shadow:0 1px 2px #26234a08;transition:background .15s,border-color .15s,transform .15s}
+.wordsearch-grid button:hover:not(:disabled){transform:translateY(-1px)}
+.wordsearch-grid button.found{background:#c9f3df;border-color:#72d9ad;color:#08754e}
+.wordsearch-grid button.found-rival{background:#ffebd5;border-color:#f5bd79;color:#9a5514}
+.sopa-controls{padding:12px 14px;border-radius:13px;background:#fff}
+.crossword-board-wrap{padding:12px;border:1px solid #e7e8f3;border-radius:16px;background:#fff}
+.crossword-board{gap:3px;padding:10px;background:#f0f1f8}
+.crossword-cell{border-radius:6px;background:#dfe1eb;color:#282c52}
+.crossword-cell.active{border-color:#d9dced;background:#fff;box-shadow:0 1px 2px #29274b12}
+.crossword-cell.revealed{border-color:#8edbb7;background:#dff7eb;color:#08754e}
+.crossword-clues>section{padding:16px;border:1px solid #e8eaf3;border-radius:15px;background:#fff}
+.crossword-clues h3{display:flex;align-items:center;gap:8px}
+.crossword-clue{padding:14px 0}
+.crossword-clue form input{border-color:#e3e5f0;border-radius:10px;background:#fcfcff}
+.crossword-clue form button,.challenge form button{border-radius:10px;background:#554ce0;transition:filter .15s,transform .15s}
+.crossword-clue form button:hover:not(:disabled),.challenge form button:hover:not(:disabled){filter:brightness(1.06);transform:translateY(-1px)}
+.roulette-area{max-width:720px;margin:24px auto}
+.roulette-wrap{margin-top:4px}
+.roulette-wheel{border-color:#fff;box-shadow:0 12px 30px #27205c25,inset 0 0 0 2px #ffffffb8}
+.roulette-question{padding:18px;border:1px solid #e7e8f4;border-radius:16px;background:#fff}
+.roulette-question h3{text-align:left}
+.option{display:flex;align-items:center;gap:10px;padding:14px 15px;border-color:#e7e8f2;border-radius:12px;background:#fcfcff;color:#383b60;transition:background .15s,border-color .15s,transform .15s}
+.option:hover:not(:disabled){transform:translateY(-1px);border-color:#aaa5f4;background:#f5f4ff}
+.memory-grid{grid-template-columns:repeat(4,minmax(68px,1fr));gap:12px}
+.memory-card{min-height:98px;border:1px solid #625bd1;border-radius:16px;background:linear-gradient(145deg,#756ee4,#5d56ce);box-shadow:0 5px 12px #4f46e51c;font-size:22px;transition:transform .16s,box-shadow .16s,background .16s}
+.memory-card:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 9px 18px #4f46e529}
+.memory-card.revealed{border-color:#cfcef7;background:linear-gradient(145deg,#fff,#f1f0ff);color:#373175}
+.memory-card{position:relative;display:grid;place-items:center;padding:0;perspective:none;transform-style:flat}
+.memory-card:not(.revealed):hover:not(:disabled){transform:translateY(-2px)}
+.memory-card.revealed,.memory-card.revealed:hover:not(:disabled){transform:none}
+.memory-card-face{position:absolute;inset:0;display:grid;place-items:center;width:auto;height:auto;padding:10px;overflow-wrap:anywhere;white-space:normal;backface-visibility:visible;font-size:clamp(10px,1.2vw,14px);line-height:1.2;text-align:center;transform:none}
+.memory-card.revealed .memory-card-face{transform:none}
+.memory-card.matched{border-color:#8edbb7;background:linear-gradient(145deg,#e3f9ed,#f7fff9)}
+.challenge{padding:16px;border-color:#e6e8f3;border-radius:15px;background:#fff;box-shadow:0 4px 12px #25234808}
+.challenge form input{border-color:#e3e5f0;border-radius:10px;background:#fcfcff}
+.players-panel{position:sticky;top:20px}
+.players-panel h3{display:inline-flex;align-items:center;justify-content:center;min-width:48px;height:38px;padding:0 12px;border-radius:12px;background:#f2f1ff;color:#4e47bb}
+.player-row{margin:0 -8px;padding:13px 8px;border-radius:13px;transition:background .15s}
+.player-row:hover{background:#f8f8ff}
+.player-row:has(.online-dot:not(.off)) .avatar{background:#e8f8f0;color:#16825b}
+.score-summary{border:1px solid #eceef5;background:#fafaff}
+.game-intro{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:15px;margin:20px 0;padding:17px 19px;border:1px solid #e8e8f5;border-radius:18px;background:linear-gradient(110deg,#f8f8ff,#fff 72%);box-shadow:0 6px 18px #28265e08}
+.game-icon{display:grid;place-items:center;width:48px;height:48px;border:1px solid #e3e1ff;border-radius:15px;background:linear-gradient(145deg,#f0efff,#fff);color:#5149be;font-size:25px;font-weight:800}
+.game-intro-copy{min-width:0}
+.game-kicker{color:#716bb4;font-size:10px;font-weight:850;letter-spacing:.13em}
+.game-intro h3{margin:3px 0 2px;color:#29265e;font-size:18px;letter-spacing:-.02em}
+.game-intro p{margin:0;color:#787d96;font-size:12px;line-height:1.45}
+.game-mode-pill{display:flex;align-items:center;gap:8px;padding:9px 12px;border:1px solid #e5e6f1;border-radius:999px;background:#fff;color:#626783;font-size:11px;font-weight:750;white-space:nowrap}
+.game-mode-pill i{width:8px;height:8px;border-radius:50%;background:#a4a8bd}
+.game-intro-live .game-mode-pill{border-color:#d6f0e2;background:#f2fcf6;color:#167652}
+.game-intro-live .game-mode-pill i{background:#22a772;box-shadow:0 0 0 3px #dff6e9}
+.game-intro + .sopa-race,.game-intro + .crossword-multiplayer,.game-intro + .roulette-area,.game-intro + .memory-grid,.game-intro + .challenge-list{margin-top:0}
+.sopa-instructions{padding:13px 15px;border:1px solid #e6e9f6;border-radius:13px;background:#fff}
+.sopa-instructions b{color:#3e4180}
+.sopa-instructions span{line-height:1.5}
+.crossword-board{box-shadow:inset 0 2px 5px #2c2e5e0b}
+.crossword-clues{align-items:start}
+.crossword-clue form button{min-width:82px}
+.roulette-area>p{margin:4px 0 10px;padding:10px 12px;border-radius:11px;background:#fff;color:#4f4e7b;font-size:13px;font-weight:700}
+.roulette-possibilities{border:1px solid #e7e5f5;background:#fff}
+.roulette-question h3{margin-top:0}
+.memory-grid{align-items:stretch}
+.memory-card{position:relative;min-width:0;overflow:hidden}
+.memory-card:focus-visible{outline:3px solid #aaa6f2;outline-offset:3px}
+.memory-card.matched::after{content:'✓';position:absolute;top:6px;right:8px;color:#16805a;font-size:12px;font-weight:900}
+.challenge-list{gap:12px}
+.challenge{min-height:88px}
+.challenge>div b{color:#353361}
+.challenge form input{border-radius:11px}
+.done{display:inline-flex;align-items:center;gap:6px;padding:8px 11px;border-radius:999px;background:#e8f8ef}
+@media(max-width:800px){
+  .players-panel{position:static;order:-1}
+  .sopa-race,.crossword-multiplayer,.roulette-area,.memory-grid,.challenge-list{padding:14px;border-radius:16px}
+  .memory-grid{grid-template-columns:repeat(3,minmax(60px,1fr));gap:9px}
+  .memory-card{min-height:82px}
+  .game-intro{grid-template-columns:auto minmax(0,1fr);gap:12px;padding:14px}
+  .game-mode-pill{grid-column:1/-1;justify-content:center}
+}
+.detective-cases{gap:16px}
+.detective-case{display:block;min-height:0;padding:0;overflow:hidden;border-color:#e3e3f2;background:#fff;box-shadow:0 8px 24px #3430640a}
+.detective-case-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:#f2f1ff;border-bottom:1px solid #e8e6fb}
+.detective-case-number{color:#5047b8;font-size:11px;font-weight:850;letter-spacing:.12em}
+.detective-subject{padding:5px 10px;border-radius:999px;background:#fff;color:#5b5b7c;font-size:11px;font-weight:750}
+.detective-points{padding:6px 10px;border-radius:999px;background:#e2f7eb;color:#14764e;font-size:11px;font-weight:800;white-space:nowrap}
+.detective-case-body{padding:18px}
+.detective-case-body h3{margin:0;color:#29265e;font-size:20px}
+.detective-prompt{margin:7px 0 15px;color:#70748c;font-size:13px;line-height:1.5}
+.detective-clues{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.detective-clues p{display:grid;align-content:start;gap:7px;min-width:0;margin:0;padding:12px;border:1px solid #e8e9f3;border-radius:12px;background:#fbfbff;color:#444963;font-size:13px;line-height:1.5}
+.detective-clues p span{color:#665dc5;font-size:10px;font-weight:850;letter-spacing:.09em}
+.detective-hint-button{justify-self:start;margin-top:14px;border:1px solid #d9d5fb;border-radius:11px;padding:10px 13px;background:#f2f1ff;color:#4d45b3;font-weight:800;cursor:pointer}
+.detective-hint-button:hover:not(:disabled){background:#e9e7ff}
+.detective-hint-button:disabled{opacity:.45;cursor:not-allowed}
+.detective-answer{display:grid;gap:9px;padding:15px 18px 18px;border-top:1px solid #eeeef5;background:#fcfcff}
+.detective-answer>label{color:#414460;font-size:13px;font-weight:800}
+.detective-answer-row{display:flex;gap:9px}
+.detective-answer-row input{flex:1;min-width:0;padding:11px 12px;border:1px solid #dfe1ee;border-radius:10px;background:#fff;color:#292c4c;font:inherit}
+.detective-answer-row input:focus{outline:3px solid #e6e4ff;border-color:#8b84e8}
+.detective-answer-row button{border:0;border-radius:10px;padding:10px 15px;background:#554bd0;color:#fff;font-weight:750;cursor:pointer}
+.detective-answer-row button:disabled{opacity:.45;cursor:not-allowed}
+.detective-answer>small{color:#777b91;font-size:12px}
+.detective-solved{margin:14px 18px 18px;border-radius:12px}
+@media(max-width:800px){.detective-clues{grid-template-columns:1fr}.detective-case-header,.detective-case-body{padding:14px}.detective-answer{padding:14px}.detective-answer-row{flex-direction:column}.detective-answer-row button{min-height:42px}.detective-case-header{flex-wrap:wrap}.detective-points{margin-left:auto}}
+.quiz-list{gap:14px}
+.quiz-round{max-width:700px;margin:26px auto}
+.quiz-question-card{padding:17px;border:1px solid #e6e8f3;border-radius:16px;background:#fff;box-shadow:0 4px 14px #25234808}
+.quiz-question-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.quiz-question-heading span{color:#5b52c1;font-size:10px;font-weight:850;letter-spacing:.12em}
+.quiz-question-heading small{padding:5px 9px;border-radius:999px;background:#f1f0ff;color:#5750ad;font-size:11px;font-weight:750}
+.quiz-progress{height:7px;margin:0 0 17px;overflow:hidden;border-radius:999px;background:#eeeff7}
+.quiz-progress span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#554bd0,#45b8a0);transition:width .25s ease}
+.quiz-question-card h3{margin:0 0 13px;color:#2e2b60;font-size:17px;line-height:1.4}
+.quiz-options{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.quiz-options .option{min-height:56px}
+.quiz-options .option b{display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:9px;background:#f0efff;color:#5149bd}
+.quiz-options .option:disabled{cursor:not-allowed}
+.quiz-solved{margin-top:12px;border-radius:12px}
+.quiz-waiting{display:block;margin-top:11px;color:#777b91;font-size:12px}
+.quiz-empty{margin:0;padding:12px;color:#777b91;text-align:center}
+.quiz-complete-message{padding:28px 18px;border:1px solid #d8f0e2;border-radius:16px;background:#f2fbf5;color:#18764f;font-weight:800;text-align:center}
+@media(max-width:800px){.quiz-options{grid-template-columns:1fr}.quiz-question-card{padding:14px}}
 </style>
 
 
